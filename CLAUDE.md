@@ -1,3 +1,3 @@
 - When adding a skill, also add its row to the README table.
-- Never symlink project-only skills like `batch` with `install.sh`; install them per project.
-- To test a change to `batch`, install it in a test project from your branch.
+- Never symlink project-only skills like `ticket-batch` with `install.sh`; install them per project.
+- To test a change to `ticket-batch`, install it in a test project from your branch.
