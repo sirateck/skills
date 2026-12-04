@@ -4,7 +4,7 @@
 # Project-only skills are never linked: install them per project with `npx skills add`.
 set -euo pipefail
 
-project_only=" batch "
+project_only=" ticket-batch "
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dest="${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}"
