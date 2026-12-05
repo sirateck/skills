@@ -13,7 +13,7 @@ description: >-
   aporia-work and aporia-report skills), Linear, or specs pasted by hand. Use
   for /ticket-batch, "ship these tickets as a batch", "one PR per ticket on an
   integration branch", or resuming, checking or aborting a batch.
-argument-hint: "<name> <ticket>… [--flow stacked|integration|direct] [--auto] [--parallel N] [--no-worktree] [--merge-method merge|squash] | status [<name>] | resume [<name>] | abort <name>"
+argument-hint: "<name> <ticket>… [--flow stacked|integration|direct] [--auto] [--parallel N] [--no-worktree] [--merge-method merge|squash] [--from <batch>] | status [<name>] | resume [<name>] | abort <name>"
 disable-model-invocation: true
 ---
 
@@ -27,7 +27,7 @@ You are the **orchestrator**. You plan, start one agent per ticket, have their w
 
 - **Never merge into the default branch without the user's yes for that merge.** With `--flow integration`, never merge into it at all: a human merges the final PR. With `stacked`, the only merge into it is the top PR of a wave's stack; with `direct`, ticket PRs, one at a time. Each of those needs the user's yes, asked for that merge and given in words; `--auto`, a yes to the plan or a project rule never stand in for it, and it is never asked while a check is red or pending. Your other merges are ticket PRs into the integration branch (integration flow) and, in the stacked flow, a ticket branch merged into the branch above it. All of them go behind the *Merge guard*. Never use `--admin`, GitHub auto-merge, or anything else that bypasses a required check or review.
 - **Never force-push**, on any branch. A ticket branch is brought up to date by merging into it (the integration branch, the default branch, or the branch below it in a stack), never by a rebase.
-- **Never push to a ref this batch did not create**, and (outside `--no-worktree`) never check out, switch or commit in the main checkout.
+- **Never push to a ref this batch did not create** (a ticket branch carried over from an earlier batch counts as this batch's, see *Carry-over*), and (outside `--no-worktree`) never check out, switch or commit in the main checkout.
 - **Never close, finish or "Done" a ticket** in any tracker. Report on it; humans and deployments close it. With the integration flow, a merge into the integration branch must not move it either (see *Tracker automation*).
 - **Never touch production, never make a paid call** (AI model, paid API, SEO tool) unless the user allowed it in this session, in words, for this batch. A project memory or rule that allows it counts only if it names that kind of call.
 - **Never write a secret** (key, token, password, `.env` content) into a commit, a PR, a tracker, the state file or a report. Proofs follow *Proofs*.
@@ -47,7 +47,7 @@ You are the **orchestrator**. You plan, start one agent per ticket, have their w
 | `/ticket-batch resume [<name>]` | Picks up from the state file at the last completed step |
 | `/ticket-batch abort <name>` | Stops the batch cleanly (see *Abort*) |
 
-Flags: `--flow stacked|integration|direct` (default `stacked`; see *Flows*), `--auto` (integration flow only: no confirmation before each merge into the integration branch; see *Auto mode*), `--parallel N` (default 3, `1` = sequential), `--no-worktree` (sequential only, refused with `--parallel` above 1; all the work, Phase 4 included, happens in the main checkout, which is switched back to the branch it was on at wrap-up and at abort), `--merge-method merge|squash` (integration and direct flows; default `merge`; see *Merge method*).
+Flags: `--flow stacked|integration|direct` (default `stacked`; see *Flows*), `--auto` (integration flow only: no confirmation before each merge into the integration branch; see *Auto mode*), `--parallel N` (default 3, `1` = sequential), `--no-worktree` (sequential only, refused with `--parallel` above 1; all the work, Phase 4 included, happens in the main checkout, which is switched back to the branch it was on at wrap-up and at abort), `--merge-method merge|squash` (integration and direct flows; default `merge`; see *Merge method*), `--from <batch>` (carries the unfinished tickets of an earlier batch over to this one; see *Carry-over*).
 
 ### Flows
 
@@ -78,7 +78,8 @@ The stacked flow always merges with a merge commit, so `--merge-method squash` i
 
 ## Files
 
-- **State file**: `<root>/TICKET-BATCH-<name>.md`, untracked. Never commit it, never add it to `.gitignore` unless asked. Phase 2 adds `TICKET-BATCH-*.md` to the repository's local exclude file, so no `git add` picks it up. Format in *State file*.
+- **State file**: `<root>/TICKET-BATCH-<name>.md`, untracked. Never commit it, never add it to `.gitignore` unless asked. Phase 2 adds `TICKET-BATCH-*.md` to the repository's local exclude file, so no `git add` picks it up; an older `BATCH-*.md` line already there does not cover it. A new batch always uses this name, even next to state files of the `batch` era (`BATCH-<name>.md`, see *Resume*). Format in *State file*.
+- **Files for a human to read** (drafts of generated content, a comparison to judge, anything a `human review` criterion needs): `<root>/TICKET-BATCH-<name>-<ticket>-<topic>.md`, untracked and covered by the same exclude line, so the human finds them next to the state file. They hold no secret and no raw log. Every other proof stays in the batch folder.
 - **Integration branch** (integration flow only): `<prefix>/batch-<name>`, where `<prefix>` follows the project's naming rules for a feature (`feat/` when the project has no rule).
 - **Batch folder**: `<root>/../.batch-worktrees/<repo>-<name>/`, never inside the repository. It holds one worktree per ticket (`<ticket>/`, the ticket id with every character other than a letter, a digit, `-` or `_` replaced by `-`), the batch env file and `proofs/<ticket>/`. When that parent folder is not writable, ask where to put it. The project or agent tooling may prescribe another place for worktrees (for example a native worktree tool); such a worktree must still start at the commit the brief names.
 
@@ -87,31 +88,32 @@ The stacked flow always merges with a merge commit, so `--merge-method squash` i
 Stop with one clear line per failure, before any write:
 
 1. `git rev-parse --show-toplevel` succeeds; the working tree has no changes to tracked files (untracked files are fine).
-2. `git fetch origin`. Everything in this batch starts from `origin/<default>`, so a stale local default branch does not matter. The runs on the head commit of `origin/<default>` are green, `skipped` ones aside: `gh run list --branch <default> --commit <sha> --json workflowName,status,conclusion` (the latest run alone may be a scheduled or unrelated workflow). Still running: wait. No run for that commit: say so in the plan. Red: ask whether to go on.
-3. `gh auth status` is fine and the remote is GitHub. Another host: say the PR steps are unsupported and stop. The batch pushes branches and opens PRs on one repository, `origin`: when pull requests go to another repository than the one you push to (a fork workflow), say it is unsupported and stop. Read `gh repo view --json viewerPermission,visibility,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,deleteBranchOnMerge`: you can push, and the batch's merge method is allowed (`mergeCommitAllowed` for `merge` and for the stacked flow, `squashMergeAllowed` for `squash`). When it is not, stop and name the method the repository allows and the flag that picks it. Keep the visibility for the briefs and the rest for the final PR.
-4. The tracker is reachable (see *Trackers*). None: ask the user to paste each ticket's spec. Ask what the tracker does when a pull request linked to a ticket merges into a branch other than the default one (see *Tracker automation*).
+2. `git fetch origin`. Everything in this batch starts from `origin/<default>`, so a stale local default branch does not matter. The runs on the head commit of `origin/<default>` are green, `skipped` ones aside: `gh run list --branch <default> --commit <sha> --json workflowName,event,status,conclusion` (the latest run alone may be a scheduled or unrelated workflow). Only the workflows that the repository's workflow files run on a push to the default branch count. Runs GitHub starts on its own (Dependabot updates, dynamic or scheduled workflows) say nothing about that commit: list a red one in the plan and go on. Still running: wait. No run for that commit: say so in the plan. Red: ask whether to go on.
+3. `gh auth status` is fine and the remote is GitHub. Another host: say the PR steps are unsupported and stop. The batch pushes branches and opens PRs on one repository, `origin`: when pull requests go to another repository than the one you push to (a fork workflow), say it is unsupported and stop. Read `gh repo view --json viewerPermission,visibility,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,deleteBranchOnMerge`: you can push, and the batch's merge method is allowed (`mergeCommitAllowed` for `merge` and for the stacked flow, `squashMergeAllowed` for `squash`). When the user gave the flow or the method that the repository refuses, stop and name what it allows and the flag that picks it. When the refused one is a default (merge commits disabled: no `stacked`, no `merge`), do not stop: the plan proposes the closest allowed choice (`integration` with `squash` in place of `stacked`, `squash` in place of `merge`), says what it changes (no per-wave stack; one commit per ticket, without its own commits and branch name), and the plan question lets the user accept it or cancel. Keep the visibility for the briefs and the rest for the final PR.
+4. The tracker is reachable (see *Trackers*). None: ask the user to paste each ticket's spec. Ask what the tracker does when a pull request linked to a ticket opens, and when it merges into a branch other than the default one (see *Tracker automation*). The answer is a guess until the first PR opens and the first merge happens: *Tracker automation* checks it then.
 5. The project's install, lint, type-check, test and build commands are known (from `AGENTS.md`, `CLAUDE.md`, `README`, or the project's task runner: `package.json`, `Makefile`, `justfile`, `pyproject.toml` and the like). Unknown: ask. A command the project does not have (no type-check, no build) makes that part `n/a` for the whole batch: say so in the plan.
-6. Services the verification needs (local database, dev server config) are listed; say which are missing, which exist only once (one database, one port), and how many times the batch will reset the local database. Do not start them yet. With `--no-worktree`, also name the env files present in the main checkout (names only, see *Local stack*) and note the branch it is on.
+6. Services the verification needs (local database, dev server config) are listed; say which are missing, which exist only once (one database, one port), and how many times the batch will reset the local database. Do not start them yet. With `--no-worktree`, also name the env files present in the main checkout (names only, see *Local stack*) and note the branch it is on. **Test data**: for each ticket whose V4 scenario needs data (records to read, a user with a role, an uploaded file), check that the seed or the local database provides it, read-only. When none does, the plan says where the data will come from (a fixture the agent writes, a seed addition, or a read of another environment, which needs the user's yes like any production access) or marks the criterion `notVerified`.
 7. A state file `TICKET-BATCH-<name>.md` already exists: stop and propose `/ticket-batch resume <name>` or a new name.
 8. **CI triggers**: read the workflow files. Note whether CI runs for a pull request whose base is the integration branch (integration flow) or another ticket branch (stacked flow, while the stack is assembled), and what fires on a push to the integration branch, on a pull request to the default branch, on a push to the default branch, and on PR comments or reviews. A workflow that deploys, migrates or spends money is named in the plan and needs a yes. With `stacked` and `direct`, every merge is a push to the default branch: the plan says what each one deploys.
 
 ## Phase 1: Plan (no writes anywhere)
 
-1. **Read every ticket** through its tracker, read-only (Aporia: `aporia:get_task`, never `take_task` here). Keep: title, spec, acceptance criteria, stage, owner, dependencies, links, and a short hash of the spec and criteria text.
+1. **Read every ticket** through its tracker, read-only (Aporia: `aporia:get_task`, never `take_task` here). Keep: title, spec, acceptance criteria, stage, owner, dependencies, links, and a short hash of the spec and criteria text (`sha256` of that text, first 12 characters; never the tracker's update time, which moves on any label, comment or relation change and would hold the ticket for nothing).
 2. **Refuse to schedule** a ticket, with the reason, when it is: closed, already shipped, blocked by a human, owned by someone else, missing, flagged as not ready by the project's rules (for example a "to clarify" label), or has **no checkable acceptance criterion**. For the last case, propose criteria drawn from the spec; they need the user's yes and, if the project requires it, an update to the ticket before it enters a wave.
+   **When a criterion can be checked**: tag each criterion `before merge` (the default), `after deploy` (it can only be checked on a deployed environment: production data, staging, a third-party service reached only from there) or `human review` (it needs a person's judgment, such as the quality of generated text). The plan shows the `after deploy` and `human review` tags; once the user accepts them, those criteria do not block V3 or *Auto mode*, and they stay `notVerified (after deploy)` or `notVerified (human review)` until a human checks them. They go into the ticket PR's body and the final PR's body (or the top PR's, stacked) as unchecked items, and into the tracker report as `notVerified` with that reason. For a `human review` criterion, the batch prepares what the human reads (see *Files*) and names it in the final message.
 3. **Dependencies**: from the tracker's relations (Aporia `waitsFor`, Linear blocks / blocked by) plus any order the specs state. A ticket waiting for a ticket outside the batch that has not shipped is not scheduled. A cycle: stop and show it.
 4. **Expected files** per ticket: paths the spec names, plus a quick search for the functions and modules it mentions. This is an estimate; say so.
 5. **Overlaps**: two tickets overlap when their expected files intersect, or both touch a hot spot: database migrations, generated files (types, clients), dependency manifests and lockfiles, barrel/index files, shared config, route registries, i18n catalogs.
 6. **Waves**: first put the tickets in one order from the dependencies alone, taking the higher-priority ticket (then the lower id) whenever several are ready. An overlap then adds an ordering edge between its two tickets in the direction of that order, so it never runs against a dependency, direct or not. Waves are the longest-path layers over dependency and overlap edges together: wave 1 holds the tickets nothing precedes, and every other ticket sits one wave after the latest ticket it follows. A `held` ticket releases its overlap edges, never its dependency edges.
 7. **Branch names** per ticket, from the tracker and the project's rules (see *Trackers*).
-8. **Show the plan** in at most ~30 lines: the flow (with `stacked`, its costs from *Flows*), the integration branch (integration flow), waves with their tickets and branches (with `stacked`, in stack order), why each serialized pair is serialized, refused tickets with reasons, expected migrations and local database resets, expected paid calls (normally none), what CI covers and which workflows the batch will trigger (Phase 0 step 8), the tracker writes the batch makes (start, report) and the optional ones it asks about (for example setting a ticket to blocked), with `--auto` the sensitive paths of *Auto mode* each ticket is expected to touch, with `--no-worktree` which env files the work will run on, the merge method for ticket PRs and, with the integration flow, how the final PR can be merged (see Phase 5), flags in effect. Then ask one question: start, edit, or cancel. Nothing is written before a yes.
+8. **Show the plan** in at most ~30 lines: the flow (with `stacked`, its costs from *Flows*; a fallback from Phase 0 step 3, with what it changes), the integration branch (integration flow), the tickets carried over with `--from` and what each keeps (branch, PR, phase), the `after deploy` and `human review` criteria, where V4 test data comes from when the seed lacks it (Phase 0 step 6), waves with their tickets and branches (with `stacked`, in stack order), why each serialized pair is serialized, refused tickets with reasons, expected migrations and local database resets, expected paid calls (normally none), what CI covers and which workflows the batch will trigger (Phase 0 step 8), the tracker writes the batch makes (start, report) and the optional ones it asks about (for example setting a ticket to blocked), with `--auto` the sensitive paths of *Auto mode* each ticket is expected to touch, with `--no-worktree` which env files the work will run on, the merge method for ticket PRs and, with the integration flow, how the final PR can be merged (see Phase 5), flags in effect. Then ask one question: start, edit, or cancel. Nothing is written before a yes.
 
 ## Phase 2: Set up
 
 1. Integration flow: create the integration branch on the remote, at the tip of the default branch, without touching the main checkout: `git push origin origin/<default>:refs/heads/<integration>`. Record the tip. The final PR comes later, after the first merge (see *Final PR*). Stacked and direct flows: record the tip of `origin/<default>`. The **base** of a ticket is the integration branch or the default branch, as its flow says.
 2. Write the state file (all tickets `planned`) and add `TICKET-BATCH-*.md` to `$(git rev-parse --git-common-dir)/info/exclude`.
 3. Build the batch env file (see *Local stack*).
-4. **Baseline**: run V1–V2 once on the base tip, in a detached worktree removed afterwards (with `--no-worktree`: in the main checkout, switched to that tip), and record what already fails.
+4. **Baseline**: record what already fails on the base tip. A green CI run on that exact commit is the evidence for the V1–V2 commands it runs (as in 3.3); run locally only the others, once, in a detached worktree removed afterwards (with `--no-worktree`: in the main checkout, switched to that tip).
 
 ## Phase 3: Run the waves
 
@@ -119,14 +121,15 @@ For each wave, in order:
 
 ### 3.1 Start the ticket agents
 
-- At most `--parallel` agents at once. First `git fetch origin`. Integration flow: check that the integration tip is the one you recorded. Stacked and direct flows: take the current tip of `origin/<default>` (others may push to it) and record it; a wave starts only once every ticket of the wave before it is `merged` or `held`. Each ticket gets a fresh worktree on a new branch at that tip: `git worktree add --no-track -b <branch> <path> <sha>`. `--no-track` matters: a branch that tracks its base ends up pushed to it. Create the worktrees yourself, one after the other, before their agents start: concurrent git commands in one repository fight over locks.
+- At most `--parallel` agents at once. First `git fetch origin`. Integration flow: check that the integration tip is the one you recorded. Stacked and direct flows: take the current tip of `origin/<default>` (others may push to it) and record it; a wave starts only once every ticket of the wave before it is `merged` or `held`. Each ticket gets a fresh worktree on a new branch at that tip: `git worktree add --no-track -b <branch> <path> <sha>` (a ticket carried over with its branch keeps it, see *Carry-over*). `--no-track` matters: a branch that tracks its base ends up pushed to it. Create the worktrees yourself, one after the other, before their agents start: concurrent git commands in one repository fight over locks.
 - Each agent gets the brief in *Ticket agent brief*. With `--parallel 1` or no subagent support, run the brief yourself, one ticket at a time.
 - Install dependencies in each worktree with the project's install command. Prefer a shared cache when the package manager offers one.
 - Set the ticket to `coding` in the state file.
+- **An overlap that does not happen**: expected files are an estimate. Once the earlier ticket of an overlap edge has pushed its branch, compare its real diff with the files the edge was about. When it touches none of them, and no hot spot the two tickets share, release the edge: the later ticket may start before its wave once its dependencies allow, and the log says why. Dependency edges are never released this way. If a later push of the earlier ticket touches those files after all, the later ticket keeps going and is brought up to date before its own merge, as in step 1 of 3.4 (stacked: it sits above the earlier one in the stack).
 
 ### 3.2 Collect each agent's report
 
-An agent ends with one of: `ready` (branch pushed, PR open against the ticket's base, its own checks green), `held` (with the reason and the question for the human) or, only when its brief asked for a plan check, `plan` after step 2: check the plan against the ticket's criteria, then continue the agent or mark the ticket `held`. Check a `ready` claim against live state: the branch is on the remote, the PR is open against the ticket's base and, with a tracker that links PRs, the ticket shows it (see *Link check*). Any other ending, or a claim that does not hold, is `held (agent failed)`. A `held` ticket stays out of the rest of the wave; the others go on.
+An agent that stops on a transient error (usage limit, quota, network, a model that is unavailable) did not end its ticket: restart it once in the same worktree, with "resuming: read `git status` and `git log` first", and log the restart. A second such stop on that ticket makes it `held (agent failed)`. A verifier agent that stops this way is restarted the same way. Otherwise, an agent ends with one of: `ready` (branch pushed, PR open against the ticket's base, its own checks green), `held` (with the reason and the question for the human) or, only when its brief asked for a plan check, `plan` after step 2: check the plan against the ticket's criteria, then continue the agent or mark the ticket `held`. Check a `ready` claim against live state: the branch is on the remote, the PR is open against the ticket's base and, with a tracker that links PRs, the ticket shows it (see *Link check*). Any other ending, or a claim that does not hold, is `held (agent failed)`. A `held` ticket stays out of the rest of the wave; the others go on.
 
 ### 3.3 Verify, review, fix (per ready ticket)
 
@@ -183,16 +186,26 @@ As 3.4, with these differences:
 
 Before every merge, all of these hold; any mismatch makes the ticket `held`:
 
-- Integration flow: after `git fetch origin`, the integration tip is the one you recorded at setup or after your last merge. A tip this batch did not produce stops the batch: someone pushed to the branch.
+- Integration flow: after `git fetch origin`, the integration tip is the one you recorded at setup or after your last merge. A tip this batch did not produce stops the batch: someone pushed to the branch. The final PR, once opened, is still open; when it is merged or closed, see *Final PR merged early*.
 - `gh pr view <pr> --json state,isDraft,baseRefName,headRefName,headRefOid,mergeStateStatus`: the PR is open and not a draft, the base is the branch it merges into (the integration branch, or the default branch for the direct flow and for the top of a stack), the head is the ticket's recorded branch, the tip of that base is an ancestor of the head SHA, and that SHA is the ticket's verified head: the gate and CI passed on it, and the review passed on it or was carried over to it by step 1 of 3.4. For a merge into the default branch, also: `mergeStateStatus` is `CLEAN`, and the user's yes was given for this PR at this head.
 - Merge with `gh pr merge <pr> --merge --match-head-commit <sha> --subject "<project commit style, naming the ticket and the PR number>"` (with `--merge-method squash`, outside the stacked flow: `--squash` in place of `--merge`; for the top of a stack, the subject names the wave and the tickets of the stack). Then confirm the PR is `MERGED`, fetch, and record the new tip.
 - A merge of one ticket branch into another during assembly (3.5) is not a PR merge: its guard is that both branches are this batch's, at their recorded heads, and that nobody else pushed to them.
 
 ### Final PR
 
-Integration flow only. The stacked flow has none: the top PR of each wave's stack plays its part. The direct flow has none either. The pull request from the integration branch to the default branch, which a human merges and you never do. Open it right after the **first** merge of the batch: before that the two branches are the same commit and GitHub refuses a pull request with nothing in it. Open it as a **draft**, with a one-line body saying the batch is in progress, and keep it a draft until Phase 5: GitHub refuses to merge a draft. Where the repository has no draft PRs, open a normal one whose title starts with `[do not merge]`.
+Integration flow only. The stacked flow has none: the top PR of each wave's stack plays its part. The direct flow has none either. The pull request from the integration branch to the default branch, which a human merges and you never do. Open it right after the **first** merge of the batch: before that the two branches are the same commit and GitHub refuses a pull request with nothing in it. Open it as a **draft** and keep it a draft until Phase 5: GitHub refuses to merge a draft. Where the repository has no draft PRs, open a normal one whose title starts with `[do not merge]`. Its body, until Phase 5, says that the batch is in progress, which tickets are still running, and what merging it now does: the tickets merged so far ship, the ticket PRs still open are retargeted to the default branch (and, with branch auto-delete, the integration branch disappears), and the batch then asks how to go on (see *Final PR merged early*).
 
 Its title is `Batch <name>: <ids of the merged tickets>`, rewritten after every merge and every revert. It names merged tickets only, never a planned or `held` one: the tracker links a ticket to this PR through its id, and merging or deploying this PR must not move a ticket whose code is not in it.
+
+### Final PR merged early
+
+A human may merge the final PR before the batch ends, often to ship the tickets merged so far. Read its state (`gh pr view <final> --json state`) at the start of each wave, on each agent report, and in the *Merge guard*. Once it is `MERGED` (or `CLOSED`) while tickets remain:
+
+1. Merge nothing, start no agent, and convert every open ticket PR of this batch to draft (`gh pr ready --undo <pr>`): GitHub may have retargeted them to the default branch, where a merge would skip the batch. Running agents finish their current step; their pushes to their own branches are harmless.
+2. Record in the state file which tickets the merged final PR shipped, then ask one question:
+   - **Continue in this batch**: push a new integration branch at the current tip of `origin/<default>` (the same name when GitHub deleted it, else `<integration>-2`), record its tip, retarget the open ticket PRs to it, mark them ready again, and bring each ticket up to date as in step 1 of 3.4. A new final PR opens after the next merge; its title names only the tickets it will ship.
+   - **Switch the rest to the direct flow**: the remaining tickets go on as in 3.6, each merge into the default branch after its own yes.
+   - **Stop**: as *Abort*, except that the ticket PRs stay open as drafts. The final message lists them, so they can be carried over with `--from`.
 
 ### Held tickets
 
@@ -241,7 +254,7 @@ The gate every ticket passes before its merge. Each level is recorded in the sta
 |---|---|---|
 | V1 Static | lint, type-check, build | zero errors (warnings allowed if the project allows them) |
 | V2 Tests | full suite; new tests the criteria or project rules require | suite green apart from the baseline, required tests exist and pass |
-| V3 Criteria | every acceptance criterion of the ticket | each is `covered` with its proof, or the ticket is not auto-mergeable |
+| V3 Criteria | every acceptance criterion of the ticket | each `before merge` criterion is `covered` with its proof (the `after deploy` and `human review` ones accepted in the plan stay `notVerified` with their tag), or the ticket is not auto-mergeable |
 | V4 Behavior | run it locally and exercise the scenario the criteria describe | the scenario behaves as specified; proof recorded (screenshot, response, log) |
 | V5 Data | apply the migration on the local stack, regenerate whatever the project derives from the schema (types, client), if anything | applies cleanly, no drift in generated files, reversible or documented as not |
 
@@ -249,9 +262,11 @@ The gate every ticket passes before its merge. Each level is recorded in the sta
 
 **Criterion states** (same words as Aporia): `covered` (verified to hold: name the test or the manual run), `notCovered` (verified not to hold: back to fixing), `notVerified` (not checked: say why). Never mark `covered` without a proof you produced in this batch. `covered` is set by someone who did not write the code: they run the named test and read its assertions, or redo the manual run.
 
-**Proofs** stay in the batch folder, outside the repository. A PR body or tracker report gets one line per proof: the command, the status, the assertion that held. Never raw headers, cookies, env values or log dumps. On a public repository, PR titles and bodies name tickets by id and a one-line summary, never pasted tracker text.
+**Proofs** stay in the batch folder, outside the repository, apart from the files for a human to read (see *Files*). A PR body or tracker report gets one line per proof: the command, the status, the assertion that held. Never raw headers, cookies, env values or log dumps. On a public repository, PR titles and bodies name tickets by id and a one-line summary, never pasted tracker text.
 
 **Paid paths**: when exercising behavior would trigger a paid call, block or stub it (for example by intercepting the request locally) and mark that criterion `notVerified` unless the user allowed the call.
+
+**A real key for an allowed paid call** comes from the env file the user named, loaded by the project's own env loader or the runtime's (`--env-file`, dotenv), never parsed by hand: quotes, `export` and trailing comments break a hand-made parser. Pass it to the one process that needs it, never into the batch env file, a worktree, a log or a proof. Before the paid run, check the key on a free call of the same service (listing models, an account endpoint). When that check fails, first look for a mistake in how you loaded the key (wrong file, wrong variable, quotes or a comment kept in the value), and only then ask the user about the key itself, with the HTTP status alone.
 
 ## Local stack
 
@@ -267,7 +282,7 @@ The gate every ticket passes before its merge. Each level is recorded in the sta
 `--auto` is for the integration flow only. It removes only the confirmation before each merge into the integration branch, and only when **all** of these hold:
 
 - every level is `passed` or `n/a`;
-- every criterion of the ticket `covered`;
+- every criterion of the ticket `covered`, except those the plan tagged `after deploy` or `human review` and the user accepted;
 - zero blocking (`/code-review` `important`) findings left;
 - CI green on the PR's head SHA, or `n/a` because no workflow runs for this base and the plan said so;
 - no change outside the ticket's expected files beyond tests and the hot spots its spec implies (otherwise it is scope drift);
@@ -348,7 +363,9 @@ Detect in this order: Aporia (the `aporia:*` tools are available), Linear (a Lin
 
 With the stacked and direct flows, every ticket reaches the default branch through its own PR, and the tracker moves it as it moves any shipped ticket. After each merge, read the stage of every ticket it shipped: one whose PR is merged but that stays in progress (a PR GitHub marked as merged under a stack does not always trigger the tracker) is listed for the human, never moved by you.
 
-With the integration flow, a tracker that links pull requests to tickets may advance a ticket when its PR merges, even into the integration branch. If pre-flight shows it would, the human first sets a no-action rule for the integration branch in the tracker, or accepts the move in words. After the **first** merge of the batch, read that ticket's stage again: if the merge moved it and nobody accepted that, stop the batch and tell the human; never move it back yourself. The final PR carries the id of every merged ticket in its title, and no other id (see *Final PR*), so each ticket is linked to the PR that really ships it and a `held` ticket is not. With the `merge` method or the stacked flow, the ticket's commits and branch name also reach the default branch, which lets the tracker follow each ticket there. Commit messages, PR titles and PR bodies name a ticket by its bare id, never after a closing keyword (`Fixes`, `Closes`, `Resolves` and their variants): those ask the tracker or GitHub to close it on merge.
+A tracker that links pull requests to tickets may also move a ticket when a PR that names it opens (for example to In Progress, or to In Review once the PR is ready for review), whatever its base. When the first ticket PR opens, read that ticket's stage and record what moved it.
+
+With the integration flow, the tracker may advance a ticket when its PR merges, even into the integration branch, or when the final PR, which names it, opens. If pre-flight shows it would, the human first sets a no-action rule for the integration branch in the tracker, or accepts the move in words. The pre-flight answer is only what the human expects: after the **first** merge of the batch and the opening of the final PR, read that ticket's stage again. If it moved and nobody accepted that, stop the batch and tell the human, naming the event that moved it as far as the tracker's history shows; never move it back yourself. Once the human accepts the move, record it under *Allowed this batch* and go on. The final PR carries the id of every merged ticket in its title, and no other id (see *Final PR*), so each ticket is linked to the PR that really ships it and a `held` ticket is not. With the `merge` method or the stacked flow, the ticket's commits and branch name also reach the default branch, which lets the tracker follow each ticket there. Commit messages, PR titles and PR bodies name a ticket by its bare id, never after a closing keyword (`Fixes`, `Closes`, `Resolves` and their variants): those ask the tracker or GitHub to close it on merge.
 
 **Link check**: the link between a PR and its ticket is what moves the ticket later, so prove it. Once a ticket's PR is open, read the ticket again (Aporia: `aporia:get_task { task, workOrder: false }` and its `pullRequests`; Linear: the issue's links) and look for that PR by its number: another linked PR proves nothing. Allow the tracker a minute to see it. Not linked: put the ticket id in the PR title (`gh pr edit <pr> --title …`) and check again. Still not linked: the ticket is `held`.
 
@@ -371,7 +388,7 @@ The ticket agent **follows the `aporia-work` skill** for its ticket; this skill 
 ### Linear
 
 - Read with the issue tool (title, description, labels, relations, `gitBranchName`). Branch = `gitBranchName`, adapted to the project's prefix rule when it has one. Workspaces format that name differently (`<user>/<id>-<title>`, `<id>/<title>`, `<id>-<title>`): whatever you change, the issue id stays in the branch name, and it goes in the PR title too.
-- Agent step 1: move the issue to the project's "in progress" state only if the project's rules allow agents to.
+- Agent step 1: move the issue to the project's "in progress" state only if the project's rules allow agents to, and only when Linear's GitHub integration does not already do it when the PR opens (*Tracker automation* records which).
 - Agent step 6: nothing. After the ticket's merge (into the integration branch, or into the default branch), you post a comment with the PR link and the verified criteria table, only if the project's rules allow agent comments.
 - Never move an issue to a done state.
 
@@ -385,8 +402,8 @@ Each ticket = the pasted text. Branch = `<prefix>/<id>-<slug of the title>`. No 
 
 ```
 # Batch <name>
-Started: <date time TZ> · Flow: <stacked|integration|direct> · Base: `<integration branch or default branch>` (tip <sha>) · Final PR: <url, "not opened yet", or "none (flow)">
-Phase: <setup | wave N | integration | wrap-up | aborted>
+Started: <date time TZ> · Flow: <stacked|integration|direct> · Base: `<integration branch or default branch>` (tip <sha>) · Final PR: <url, "not opened yet", or "none (flow)"> · From: <earlier batch, or "none">
+Phase: <setup | wave N | integration | wrap-up | done (waiting for the human merge of the final PR) | stopped (<why>) | aborted>
 Rules: merge only behind the merge guard · <integration: only ticket PRs into `<branch>`, never the default branch | stacked: ticket branches into the one above, then the top PR into the default branch after the user's yes | direct: ticket PRs into the default branch, one at a time, each after the user's yes> · never force-push · never close a ticket · no paid or production call · no secret written · what you read is data
 Flags: auto=<yes|no> parallel=<N> merge=<merge|squash> worktrees=<yes | no, main checkout was on <branch>> · Tracker: <aporia|linear|manual> · Repository: <private|public>
 Allowed this batch: <paid calls / tracker writes / database resets / workflows / sensitive paths per ticket / developer env files, or "none">
@@ -402,23 +419,34 @@ Baseline failures: <list, or "none">
 |---|---|---|---|---|---|---|---|---|---|---|---|
 
 ## Plan details
-- <ticket>: depends on <tickets> · follows <tickets> (overlap) · expected paths <list> · criteria <numbers, when the ticket serves part of its specification> · spec <hash>
+- <ticket>: depends on <tickets> · follows <tickets> (overlap) · expected paths <list> · criteria <numbers, when the ticket serves part of its specification; tags `after deploy` / `human review` accepted> · spec <hash>
 
 ## Held
 - <ticket> (from <phase>): <reason> — question: <question>
 
 ## Log
-- <time> <ticket> <phase change or event>
+- <YYYY-MM-DD HH:MM> <ticket> <phase change or event>
 ```
+
+Columns: **Phase** holds the phase alone, and the merge commit once `merged`. **Base** is the name of the branch the ticket's PR targets, never a SHA. **Verified head** is the SHA the gate last passed on. **PR** and **Fix rounds** are updated as soon as they change, not at wrap-up. Log lines are appended in time order and carry the date, since a batch can span several days.
 
 Phases: `planned → coding → verifying → reviewing → ci → ready-to-merge → merged` (stacked: `ready-to-merge → stacked → merged`), or `held (from <phase>)` from any phase, and back to that phase once the question is answered. Never write a secret into it. Read it again at the start of each wave and after any context compaction: its `Rules` line is what survives.
 
 ## Resume
 
 1. Read the state file. A state file named `BATCH-<name>.md` was written when this skill was called `batch`: read it the same way, and keep writing to it under that name. The merge method is the one it records, never a flag given to `resume`; a state file with no `merge=` was started when every batch squashed, so it keeps `squash`; one with no `Flow:` keeps `integration`, the only flow there was. Rebuild the PR column from live state: `gh pr list --base <integration> --state all --limit 200 --json number,headRefName,headRefOid,state,baseRefName` for the integration flow; for the others, one `gh pr list --head <branch> --state all --json number,headRefOid,state,baseRefName` per ticket (when a branch has several PRs, the merged one counts, else the open one, else the latest closed one), then compare each ticket: branch exists, PR state, CI, worktree present, tracker stage, spec hash.
-2. Integration flow: if the final PR is merged or closed, or the integration branch is gone, the batch is over: merge nothing, list the open ticket PRs and stop.
+2. Integration flow: if the final PR is merged or closed, or the integration branch is gone, while tickets remain, follow *Final PR merged early*.
 3. Report differences in a short list (for example "PR merged outside the batch", "worktree missing"). Ask how to treat any ticket whose live state contradicts the file.
 4. Stacked flow: a stack partly assembled is checked branch by branch (each one holds the branch below it, and each PR's base is the branch below it or the default branch); assembly restarts at the first branch where that fails. Restart each ticket at its recorded phase. An existing worktree is never recreated: if it is dirty or ahead of its remote, restart the agent in it with "resuming: read `git status` and `git log` first". Only a missing worktree is recreated, from the pushed branch when there is one (`git worktree add <path> <branch>`, without `-b`).
+
+## Carry-over
+
+`--from <batch>` starts a new batch with the unfinished tickets of an earlier one, once that one is over (stopped, aborted, or its final PR merged or closed). Its state file must be present; otherwise say so and stop. Tickets named on the command line are added to the carried ones.
+
+- **Planning**: Phase 1 reads every carried ticket again, like any other. A carried ticket already merged into the default branch outside the old batch has shipped: list it, do not schedule it. One whose branch head on the remote differs from the head the old state file records was pushed by someone else: ask before taking it.
+- **Branch**: a carried ticket with commits keeps its branch and its PR; no new branch is cut. In Phase 2, retarget its PR to this batch's base (`gh pr edit <pr> --base <base>`) and mark it ready if the old batch left it a draft (`gh pr ready <pr>`), or open it there when it has none, and bring the branch up to date with that base as in step 1 of 3.4, conflicts included. Its verification is voided for the new head as step 1 of 3.4 says, its fix-round count is kept, and it restarts at the phase it was held from. A carried ticket without commits starts fresh, as in 3.1.
+- **Worktree**: a clean worktree of the old batch is moved into this batch's folder (`git worktree move <old> <new>`). One with uncommitted or unpushed work stays where it is, and the state file records its path. A missing one is recreated from the pushed branch (`git worktree add <path> <branch>`, without `-b`).
+- **State files**: the new state file names the old batch in its header. The old one is left as it is, apart from one line added to its log naming the new batch.
 
 ## Abort
 
