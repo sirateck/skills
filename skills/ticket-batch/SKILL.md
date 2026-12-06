@@ -60,8 +60,8 @@ How the tickets reach the default branch, fixed for the whole batch:
 | `direct` | the default branch | each ticket PR, one at a time, with a yes | once per ticket |
 
 - **`stacked`**: the tickets of a wave are coded in parallel from the default branch, then assembled into one stack in plan order, verified together, and shipped by merging the top PR with a merge commit; GitHub marks every PR below it as merged. See 3.5. Its costs, stated in the plan: defects that only show once the stack is assembled (each PR green alone, broken together), review findings that land on the wrong PR once every PR is retargeted to the default branch, and a CI run on every PR above each branch that changes.
-- **`integration`**: ticket PRs merge one by one into an integration branch; a final PR from it to the default branch is merged by a human. Nothing reaches the default branch before then. See 3.4 and *Final PR*.
-- **`direct`**: each ticket ships as soon as it merges. More deployments, but no assembly: a ticket that depends on another starts from a default branch that already holds it. See 3.6.
+- **`integration`**: ticket PRs merge one by one into an integration branch; a final PR from it to the default branch is merged by a human. Nothing reaches the default branch before then. Waves overlap: a ticket starts as soon as the tickets it follows are merged (see Phase 3). See 3.4 and *Final PR*.
+- **`direct`**: each ticket ships as soon as it merges. More deployments, but no assembly: a ticket that depends on another starts from a default branch that already holds it. Waves overlap, as with `integration`. See 3.6.
 
 `--auto` is refused with `stacked` and `direct`: every merge it could spare a question for is a merge into the default branch.
 
@@ -103,10 +103,11 @@ Stop with one clear line per failure, before any write:
    **When a criterion can be checked**: tag each criterion `before merge` (the default), `after deploy` (it can only be checked on a deployed environment: production data, staging, a third-party service reached only from there) or `human review` (it needs a person's judgment, such as the quality of generated text). The plan shows the `after deploy` and `human review` tags; once the user accepts them, those criteria do not block V3 or *Auto mode*, and they stay `notVerified (after deploy)` or `notVerified (human review)` until a human checks them. They go into the ticket PR's body and the final PR's body (or the top PR's, stacked) as unchecked items, and into the tracker report as `notVerified` with that reason. For a `human review` criterion, the batch prepares what the human reads (see *Files*) and names it in the final message.
 3. **Dependencies**: from the tracker's relations (Aporia `waitsFor`, Linear blocks / blocked by) plus any order the specs state. A ticket waiting for a ticket outside the batch that has not shipped is not scheduled. A cycle: stop and show it.
 4. **Expected files** per ticket: paths the spec names, plus a quick search for the functions and modules it mentions. This is an estimate; say so.
-5. **Overlaps**: two tickets overlap when their expected files intersect, or both touch a hot spot: database migrations, generated files (types, clients), dependency manifests and lockfiles, barrel/index files, shared config, route registries, i18n catalogs.
-6. **Waves**: first put the tickets in one order from the dependencies alone, taking the higher-priority ticket (then the lower id) whenever several are ready. An overlap then adds an ordering edge between its two tickets in the direction of that order, so it never runs against a dependency, direct or not. Waves are the longest-path layers over dependency and overlap edges together: wave 1 holds the tickets nothing precedes, and every other ticket sits one wave after the latest ticket it follows. A `held` ticket releases its overlap edges, never its dependency edges.
-7. **Branch names** per ticket, from the tracker and the project's rules (see *Trackers*).
-8. **Show the plan** in at most ~30 lines: the flow (with `stacked`, its costs from *Flows*; a fallback from Phase 0 step 3, with what it changes), the integration branch (integration flow), the tickets carried over with `--from` and what each keeps (branch, PR, phase), the `after deploy` and `human review` criteria, where V4 test data comes from when the seed lacks it (Phase 0 step 6), waves with their tickets and branches (with `stacked`, in stack order), why each serialized pair is serialized, refused tickets with reasons, expected migrations and local database resets, expected paid calls (normally none), what CI covers and which workflows the batch will trigger (Phase 0 step 8), the tracker writes the batch makes (start, report) and the optional ones it asks about (for example setting a ticket to blocked), with `--auto` the sensitive paths of *Auto mode* each ticket is expected to touch, with `--no-worktree` which env files the work will run on, the merge method for ticket PRs and, with the integration flow, how the final PR can be merged (see Phase 5), flags in effect. Then ask one question: start, edit, or cancel. Nothing is written before a yes.
+5. **Inferred dependencies**: a dependency that neither the tracker nor the specs state. For each pair of tickets, look for something one ticket's spec or criteria use that the other one creates or changes: a table or column, a function, module or type, an API route, an environment variable, a config key or feature flag, a component or page. Search the code at the base tip: when the thing already exists there with the contract the later ticket needs, there is no dependency; when the earlier ticket creates it, or changes that contract (a rename, a new signature, a column removed), there is one. Each hit becomes an `inferred` dependency with its evidence: what the later spec uses, in your own words, and what the earlier ticket creates or changes. One that would close a cycle or run against a declared dependency is not added: show it with the cycle. The plan proposes them; once the user accepts one, it is a dependency like any other: it orders the waves, holds the later ticket when the earlier one is `held` ("waits for"), and no real diff releases it (see 3.1). A rejected one adds no edge. Adding the relation to the tracker, so the next batch reads it, is an optional tracker write: offered in the plan question, made after the yes, and only where the project's rules allow tracker writes.
+6. **Overlaps**: two tickets overlap when their expected files intersect, or both touch a hot spot: database migrations, generated files (types, clients), dependency manifests and lockfiles, barrel/index files, shared config, route registries, i18n catalogs.
+7. **Waves**: first put the tickets in one order from the dependencies alone (declared, and inferred ones the user accepted), taking the higher-priority ticket (then the lower id) whenever several are ready. An overlap then adds an ordering edge between its two tickets in the direction of that order, so it never runs against a dependency, direct or not. Waves are the longest-path layers over dependency and overlap edges together: wave 1 holds the tickets nothing precedes, and every other ticket sits one wave after the latest ticket it follows. A `held` ticket releases its overlap edges, never its dependency edges.
+8. **Branch names** per ticket, from the tracker and the project's rules (see *Trackers*).
+9. **Show the plan** in at most ~30 lines: the flow (with `stacked`, its costs from *Flows*; a fallback from Phase 0 step 3, with what it changes), the integration branch (integration flow), the tickets carried over with `--from` and what each keeps (branch, PR, phase), the `after deploy` and `human review` criteria, where V4 test data comes from when the seed lacks it (Phase 0 step 6), waves with their tickets and branches (with `stacked`, in stack order; with `integration` and `direct`, that a ticket starts as soon as the tickets it follows are merged, so waves overlap), why each serialized pair is serialized, the inferred dependencies with their evidence, for the user to accept or reject one by one, refused tickets with reasons, expected migrations and local database resets, expected paid calls (normally none), what CI covers and which workflows the batch will trigger (Phase 0 step 8), the tracker writes the batch makes (start, report) and the optional ones it asks about (for example setting a ticket to blocked), with `--auto` the sensitive paths of *Auto mode* each ticket is expected to touch, with `--no-worktree` which env files the work will run on, the merge method for ticket PRs and, with the integration flow, how the final PR can be merged (see Phase 5), flags in effect. Then ask one question: start, edit, or cancel. Nothing is written before a yes.
 
 ## Phase 2: Set up
 
@@ -117,15 +118,17 @@ Stop with one clear line per failure, before any write:
 
 ## Phase 3: Run the waves
 
-For each wave, in order:
+**When a ticket starts.** Stacked flow: wave by wave, since a wave ships as one stack. A wave starts only once every ticket of the wave before it is `merged` or `held`. Integration and direct flows: no barrier between waves. A ticket starts as soon as every ticket it follows, through a dependency or an overlap edge, is merged into its base, and an agent slot is free (`--parallel`). A ticket of wave 2 may thus start while a ticket of wave 1 that it does not follow is still running. Free slots go to the startable tickets in plan order: wave, then priority, then id. The plan's waves only show that order. A ticket that follows a `held` one does not start (see *Held tickets*).
+
+Each started ticket goes through the steps below; with the stacked flow, each wave goes through 3.5 once all its tickets are ready or held.
 
 ### 3.1 Start the ticket agents
 
-- At most `--parallel` agents at once. First `git fetch origin`. Integration flow: check that the integration tip is the one you recorded. Stacked and direct flows: take the current tip of `origin/<default>` (others may push to it) and record it; a wave starts only once every ticket of the wave before it is `merged` or `held`. Each ticket gets a fresh worktree on a new branch at that tip: `git worktree add --no-track -b <branch> <path> <sha>` (a ticket carried over with its branch keeps it, see *Carry-over*). `--no-track` matters: a branch that tracks its base ends up pushed to it. Create the worktrees yourself, one after the other, before their agents start: concurrent git commands in one repository fight over locks.
+- At most `--parallel` agents at once. First `git fetch origin`. Integration flow: check that the integration tip is the one you recorded. Stacked and direct flows: take the current tip of `origin/<default>` (others may push to it) and record it. When a ticket or a wave may start is said at the top of Phase 3. Each ticket gets a fresh worktree on a new branch at that tip: `git worktree add --no-track -b <branch> <path> <sha>` (a ticket carried over with its branch keeps it, see *Carry-over*). `--no-track` matters: a branch that tracks its base ends up pushed to it. Create the worktrees yourself, one after the other, before their agents start: concurrent git commands in one repository fight over locks.
 - Each agent gets the brief in *Ticket agent brief*. With `--parallel 1` or no subagent support, run the brief yourself, one ticket at a time.
 - Install dependencies in each worktree with the project's install command. Prefer a shared cache when the package manager offers one.
 - Set the ticket to `coding` in the state file.
-- **An overlap that does not happen**: expected files are an estimate. Once the earlier ticket of an overlap edge has pushed its branch, compare its real diff with the files the edge was about. When it touches none of them, and no hot spot the two tickets share, release the edge: the later ticket may start before its wave once its dependencies allow, and the log says why. Dependency edges are never released this way. If a later push of the earlier ticket touches those files after all, the later ticket keeps going and is brought up to date before its own merge, as in step 1 of 3.4 (stacked: it sits above the earlier one in the stack).
+- **An overlap that does not happen**: expected files are an estimate. Once the earlier ticket of an overlap edge has pushed its branch, compare its real diff with the files the edge was about. When it touches none of them, and no hot spot the two tickets share, release the edge: the later ticket no longer waits for the earlier one (stacked: it may start before its wave) once its dependencies allow, and the log says why. Dependency edges, accepted inferred ones included, are never released this way. If a later push of the earlier ticket touches those files after all, the later ticket keeps going and is brought up to date before its own merge, as in step 1 of 3.4 (stacked: it sits above the earlier one in the stack).
 
 ### 3.2 Collect each agent's report
 
@@ -144,17 +147,17 @@ Read the ticket again first: if the hash of its spec and criteria differs from t
 
 ### 3.4 Integration flow: merge into the integration branch, one at a time
 
-Merge tickets as they become ready; plan order only breaks ties, except that a wave's migration ticket merges first (see *Local stack*). For the next ticket to merge:
+Merge tickets as they become ready; plan order only breaks ties, except that a migration ticket merges before the tickets running alongside it (see *Local stack*). For the next ticket to merge:
 
 1. **Bring it up to date.** `git fetch origin`. If `origin/<integration>` (in the direct flow, `origin/<default>`) is not an ancestor of the ticket's head (`git merge-base --is-ancestor`), merge it into the ticket branch in its worktree and push normally. A trivial conflict (imports, barrel files, migration timestamps, a lockfile or generated file regenerated by its tool and never hand-merged) may be resolved; on any other, run `git merge --abort` and mark the ticket `held` with the conflicting files. When the merge changed a dependency manifest or a lockfile, install again in the worktree. After an update, V1–V2 again on the new head (by CI when it covers the PR), and V3–V5 only when a ticket merged since touched the same files or a shared hot spot. The review carries over to the new head when the merge was clean. When a conflict was resolved, nobody has reviewed those lines: the ticket's reviewer reads the resolution alone (`git show --remerge-diff HEAD`) before the merge, in `--auto` too, and a blocking finding there is a fix round.
 2. Without `--auto`: show the ticket's verification table and remaining suggestions, and ask to merge; a no makes the ticket `held` with the user's reason. With `--auto`: merge only if the conditions in *Auto mode* hold; otherwise ask.
 3. Merge behind the *Merge guard*.
 4. After the **first** merge of the batch, open the final PR and run the check in *Tracker automation*. After every merge, update the final PR's title (see *Final PR*). When PR-level CI is `n/a`, wait for the final PR's run on the new tip (when it has one) before the next merge; a red run is handled like a Phase 4 failure.
-5. Two migrations in one wave (an unpredicted one; migrations are a hot spot): after the update, check that their timestamps still apply in dependency order, and re-run the migration step of the gate.
+5. Two migrations running at the same time (an unpredicted one; migrations are a hot spot): after the update, check that their timestamps still apply in dependency order, and re-run the migration step of the gate.
 6. Remove the merged ticket's worktree once `git status --porcelain` is empty there; otherwise it stays and its content is noted in the state file. Keep the remote branch (GitHub may delete it on merge; do not delete it yourself).
 7. Update the state file.
 
-A wave ends when every ticket is `merged` or `held`. Tickets of later waves that depend on a `held` ticket become `held` too, with "waits for <ticket>".
+A ticket that depends on a `held` ticket becomes `held` too, with "waits for <ticket>". Stacked flow: a wave ends when every ticket of it is `merged` or `held`.
 
 ### 3.5 Stacked flow: assemble the wave, then merge its top
 
@@ -199,7 +202,7 @@ Its title is `Batch <name>: <ids of the merged tickets>`, rewritten after every 
 
 ### Final PR merged early
 
-A human may merge the final PR before the batch ends, often to ship the tickets merged so far. Read its state (`gh pr view <final> --json state`) at the start of each wave, on each agent report, and in the *Merge guard*. Once it is `MERGED` (or `CLOSED`) while tickets remain:
+A human may merge the final PR before the batch ends, often to ship the tickets merged so far. Read its state (`gh pr view <final> --json state`) before each ticket starts, on each agent report, and in the *Merge guard*. Once it is `MERGED` (or `CLOSED`) while tickets remain:
 
 1. Merge nothing, start no agent, and convert every open ticket PR of this batch to draft (`gh pr ready --undo <pr>`): GitHub may have retargeted them to the default branch, where a merge would skip the batch. Running agents finish their current step; their pushes to their own branches are harmless.
 2. Record in the state file which tickets the merged final PR shipped, then ask one question:
@@ -209,13 +212,14 @@ A human may merge the final PR before the batch ends, often to ship the tickets 
 
 ### Held tickets
 
-Record `held (from <phase>)` with the reason and the question. Held questions are queued: ask them when the wave has nothing left to merge, so a question never stops running agents. Once answered:
+Record `held (from <phase>)` with the reason and the question. Held questions are queued: ask them when no ticket is waiting for its merge (stacked: when the wave has nothing left to merge), so a question never stops running agents. Once answered:
 
-- The ticket is released, and with it every ticket held only for "waits for" it, directly or through another released ticket. Released tickets run after the planned waves, in new waves computed as in Phase 1: a ticket never starts before the ticket it depends on is merged.
+- The ticket is released, and with it every ticket held only for "waits for" it, directly or through another released ticket. Released tickets start as any other once the tickets they follow are merged (stacked: after the planned waves, in new waves computed as in Phase 1): a ticket never starts before the ticket it depends on is merged.
 - A ticket without commits starts fresh on the current tip of its base. A ticket with commits goes back to the phase it left; step 1 of 3.4 (or, stacked, the next assembly) brings it up to date before its merge.
 - A ticket reverted in Phase 4 never goes back to its old branch: once its base holds the revert, merging the base into that branch would undo the ticket there. It restarts on a new branch cut from the tip of its base, `<ticket branch>-redo<n>`, whose first commit reverts the revert (`git revert <revert commit>`), and goes through 3.3 and the merge step of its flow again.
 - When the answer changed the ticket in the tracker, read it again and record its new spec hash, so 3.3 does not hold it for the change the human just made.
 - Its fix-round count is kept. A ticket held for reaching the limit gets one more round, to apply the human's answer, and none after that without a new yes.
+- A ticket held because it needs what another ticket of the batch creates (see *Ticket agent brief*) is a dependency the plan missed. Once the user confirms it, record it in *Plan details* as `found while coding`, with its evidence: the ticket waits for that one, and is brought up to date with its base once that one is merged, before its agent goes on. A user who answers that the ticket does not need it releases it as it is.
 
 ## Phase 4: Integration verification
 
@@ -223,7 +227,7 @@ No ticket merged: there is nothing to integrate and no final PR. Skip to the fin
 
 Stacked flow: each stack was verified as a whole before its merge (step 3 of 3.5); here, only check that the default branch's CI run on its final tip is green, then go to Phase 5. A red run is a failure as below.
 
-Integration and direct flows: on the integration branch (or the default branch) after the last wave, in a fresh worktree when a level has to run locally (`git worktree add --detach <path> origin/<base>`), or in the main checkout with `--no-worktree`:
+Integration and direct flows: on the integration branch (or the default branch) once every ticket is `merged` or `held`, in a fresh worktree when a level has to run locally (`git worktree add --detach <path> origin/<base>`), or in the main checkout with `--no-worktree`:
 
 - the static and test levels of the gate over the whole repository: the green CI run on the final tip (the final PR's, or the default branch's) is the evidence for the commands it runs; run locally only the ones it does not, or all of them when there is no CI;
 - the behavior level over the critical path of **every** merged ticket together (two tickets that pass alone can break together);
@@ -244,7 +248,7 @@ A failure here: find the ticket that caused it and give the fix to an agent on a
    Do not merge it. Do not request reviewers unless the project's rules say whom.
 2. **Tracker report**: see *Trackers* (Aporia: run `aporia-report`).
 3. **Final message** in the user's language: merged / held / follow-ups, the final PR link (integration), or the merged PRs with, for the stacked flow, each wave's top PR, the migrations, one-off scripts, environment variables and rollback notes still to apply, and the metrics (time per ticket, fix rounds, review findings by severity).
-4. Notify the user (push notification tool when available) at the end, when a ticket becomes `held`, and when a wave is merged.
+4. Notify the user (push notification tool when available) at the end, when a ticket becomes `held`, and when a wave's stack is merged (stacked).
 
 ## Verification
 
@@ -273,8 +277,8 @@ The gate every ticket passes before its merge. Each level is recorded in the sta
 - **Env**: worktrees never get the developer's env file. Build one batch env file from the project's example file, with the local stack's values and dummy values for paid and production keys. A level that cannot run with it is `not run (needs real credentials)`.
 - **Env with `--no-worktree`**: the work runs in the main checkout, next to the developer's env files, which most frameworks load on their own. The plan says which of the two holds: the project has a way to point every test and run command at the batch env file, and the batch uses it; or the user accepts, in the plan question, that the batch runs on their env files. In the second case the keys are real: the local-target check below runs before the first test, and every path that could spend or reach production is stubbed or `notVerified`, as in *Paid paths*. With neither, V2, V4 and V5 are `not run (developer env)`.
 - **Local means local**: before any migration or reset, and with `--no-worktree` before the first test or local run, print the target (the host or the file path alone, never the URL or a credential). A loopback host, a local socket, a local database file, or the service name the project's own local container setup gives its database are local. Anything else stops the batch.
-- **One schema at a time**: the local database holds the schema of the last branch that migrated it. In a wave with a migration ticket, that ticket merges first (in the stacked flow, it sits lowest in the stack it can), and the other tickets of the wave run their database-backed checks (tests that need the database, V4, V5) only once they are up to date with it (step 1 of 3.4). If the migration ticket ends `held`, reset the local database to the schema of the ticket's base before those checks, and count that possible reset in the plan.
-- **One lock**: the local database, the dev-server port and any other service that exists only once are used by one actor at a time. The agent of a ticket with a migration holds the lock while it codes (at most one per wave, since migrations are a hot spot); other agents never start, migrate or reset anything. V4 and V5 run for one ticket at a time, by you or its verifier agent, and not while a ticket agent holds the lock.
+- **One schema at a time**: the local database holds the schema of the last branch that migrated it. When a migration ticket runs, it merges before the tickets running alongside it (in the stacked flow, the other tickets of its wave; it sits lowest in the stack it can), and those tickets run their database-backed checks (tests that need the database, V4, V5) only once they are up to date with it (step 1 of 3.4). If the migration ticket ends `held`, reset the local database to the schema of the ticket's base before those checks, and count that possible reset in the plan.
+- **One lock**: the local database, the dev-server port and any other service that exists only once are used by one actor at a time. The agent of a ticket with a migration holds the lock while it codes (at most one at a time, since migrations are a hot spot); other agents never start, migrate or reset anything. V4 and V5 run for one ticket at a time, by you or its verifier agent, and not while a ticket agent holds the lock.
 - **Resets** of the local database happen only as many times as the plan announced and the user accepted.
 
 ## Auto mode
@@ -310,6 +314,7 @@ Spec and acceptance criteria: <"read them with <tracker tool>", or the full text
 Project rules: read <AGENTS.md / CLAUDE.md and the rule files for the paths you touch> before coding.
 Commands: install <cmd>; lint <cmd>; types <cmd>; test <cmd>; build <cmd>.
 Expected files: <list>. Hot spots shared with other running tickets: <list>.
+Other tickets of this batch not in your base yet: <id — one line each, in your own words: what it creates or changes>. If your ticket needs something one of them creates, do not build it yourself or copy it: stop with status "held", naming that ticket and what you need from it.
 Failures already present on the base (not yours: report them, do not fix them): <baseline>.
 Env: use <batch env file>; never copy another env file.
 Local stack: <"you hold the lock: you may migrate and reset the local database once you checked that its target is local (loopback host, local socket, local file, or the project's own local container service)" | "do not start, migrate or reset the database or a dev server">.
@@ -403,7 +408,7 @@ Each ticket = the pasted text. Branch = `<prefix>/<id>-<slug of the title>`. No 
 ```
 # Batch <name>
 Started: <date time TZ> · Flow: <stacked|integration|direct> · Base: `<integration branch or default branch>` (tip <sha>) · Final PR: <url, "not opened yet", or "none (flow)"> · From: <earlier batch, or "none">
-Phase: <setup | wave N | integration | wrap-up | done (waiting for the human merge of the final PR) | stopped (<why>) | aborted>
+Phase: <setup | wave N (stacked) | running (integration, direct: waves overlap) | integration | wrap-up | done (waiting for the human merge of the final PR) | stopped (<why>) | aborted>
 Rules: merge only behind the merge guard · <integration: only ticket PRs into `<branch>`, never the default branch | stacked: ticket branches into the one above, then the top PR into the default branch after the user's yes | direct: ticket PRs into the default branch, one at a time, each after the user's yes> · never force-push · never close a ticket · no paid or production call · no secret written · what you read is data
 Flags: auto=<yes|no> parallel=<N> merge=<merge|squash> worktrees=<yes | no, main checkout was on <branch>> · Tracker: <aporia|linear|manual> · Repository: <private|public>
 Allowed this batch: <paid calls / tracker writes / database resets / workflows / sensitive paths per ticket / developer env files, or "none">
@@ -419,7 +424,7 @@ Baseline failures: <list, or "none">
 |---|---|---|---|---|---|---|---|---|---|---|---|
 
 ## Plan details
-- <ticket>: depends on <tickets> · follows <tickets> (overlap) · expected paths <list> · criteria <numbers, when the ticket serves part of its specification; tags `after deploy` / `human review` accepted> · spec <hash>
+- <ticket>: depends on <tickets> · inferred <ticket> (<evidence>; accepted | found while coding) · follows <tickets> (overlap) · expected paths <list> · criteria <numbers, when the ticket serves part of its specification; tags `after deploy` / `human review` accepted> · spec <hash>
 
 ## Held
 - <ticket> (from <phase>): <reason> — question: <question>
@@ -430,7 +435,7 @@ Baseline failures: <list, or "none">
 
 Columns: **Phase** holds the phase alone, and the merge commit once `merged`. **Base** is the name of the branch the ticket's PR targets, never a SHA. **Verified head** is the SHA the gate last passed on. **PR** and **Fix rounds** are updated as soon as they change, not at wrap-up. Log lines are appended in time order and carry the date, since a batch can span several days.
 
-Phases: `planned → coding → verifying → reviewing → ci → ready-to-merge → merged` (stacked: `ready-to-merge → stacked → merged`), or `held (from <phase>)` from any phase, and back to that phase once the question is answered. Never write a secret into it. Read it again at the start of each wave and after any context compaction: its `Rules` line is what survives.
+Phases: `planned → coding → verifying → reviewing → ci → ready-to-merge → merged` (stacked: `ready-to-merge → stacked → merged`), or `held (from <phase>)` from any phase, and back to that phase once the question is answered. Never write a secret into it. Read it again before each ticket or wave starts and after any context compaction: its `Rules` line is what survives.
 
 ## Resume
 
